@@ -435,7 +435,7 @@ $TOOLS = [
       'limit' => ['type' => 'integer', 'default' => 20, 'minimum' => 1, 'maximum' => 50],
       'query' => ['type' => 'string'],
    ]]],
-  ['name' => 'qc_job', 'description' => 'Quality-check a book: missing/duplicate/out-of-order days, days that don\'t start on their own page (run_on_days), JSON leaks, model chatter, duplicate prayer headings.',
+  ['name' => 'qc_job', 'description' => 'Quality-check a book: missing/duplicate/out-of-order days, days that don\'t start on their own page (run_on_days), days with no Bible verse (missing_verse), JSON leaks, model chatter, duplicate prayer headings.',
    'inputSchema' => ['type' => 'object', 'properties' => ['job_id' => ['type' => 'string']], 'required' => ['job_id']]],
   ['name' => 'get_entry', 'description' => 'Fetch a single day\'s text (e.g. day = "January 26").',
    'inputSchema' => ['type' => 'object', 'properties' => [

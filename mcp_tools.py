@@ -142,6 +142,22 @@ def _find_run_on_days(src: Path, entries: list[dict]) -> list[str]:
     return [e["heading"] for e in entries
             if (paras[e["start_idx"]].style.name or "").lower().strip() not in CHAPTER_STYLES]
 
+# A scripture reference: "Psalm 86:11", "1 John 4:7", or a translation tag like "(WEB)"
+VERSE_REF_RE = re.compile(r"\b[A-Z][a-z]+\s+\d{1,3}:\d{1,3}|\((?:WEB|KJV|ASV|NIV|ESV|NKJV|NLT)\)")
+
+def _find_days_without_verse(entries: list[dict]) -> list[str]:
+    """Days whose opening block carries no scripture reference. Only reported when most
+    days do have one, so books that open with an author quote aren't flagged."""
+    without = []
+    for e in entries:
+        # Blocks are separated by blank lines. A quoted verse can span several lines and
+        # even a stray blank line, so an opening quote gets a second block to find its reference.
+        blocks = re.split(r"\n\s*\n", "\n\n".join(t for t, _ in e["paragraphs"]).strip())
+        opening = blocks[:2] if blocks[0].lstrip("* ")[:1] in ('"', "\u201c") else blocks[:1]
+        if not VERSE_REF_RE.search("\n".join(opening)):
+            without.append(e["heading"])
+    return without if len(without) * 2 < len(entries) else []
+
 def cmd_qc(job_dir: Path) -> dict:
     paras, src_kind = _load_paragraphs(job_dir)
     entries = _parse_entries(paras)
@@ -172,6 +188,9 @@ def cmd_qc(job_dir: Path) -> dict:
     # Manuscript only: in an EPUB a run-on day already shows up under missing_days.
     run_on = _find_run_on_days(job_dir / "source.docx", entries) if src_kind == "docx" else []
 
+    # --- Days with no Bible verse ---
+    no_verse = _find_days_without_verse(entries)
+
     # --- Junk + prayer duplicates per entry ---
     junk_hits: dict[str, list[str]] = {}
     prayer_dupes: list[str] = []
@@ -199,6 +218,7 @@ def cmd_qc(job_dir: Path) -> dict:
         "duplicate_days": {"count": len(duplicate), "examples": duplicate[:5]},
         "out_of_order": {"count": len(order_errors), "examples": order_errors[:5]},
         "run_on_days": {"count": len(run_on), "examples": run_on[:5], "all": run_on},
+        "missing_verse": {"count": len(no_verse), "examples": no_verse[:5], "all": no_verse},
         "junk_categories": junk_report,
         "prayer_duplicates": {"count": len(prayer_dupes), "examples": prayer_dupes[:5]},
         "editable": (job_dir / "source.docx").is_file(),
