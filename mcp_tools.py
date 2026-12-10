@@ -131,6 +131,17 @@ def _find_junk(text: str) -> list[str]:
             hits.append(label)
     return hits
 
+# Styles the generator treats as a chapter start (CHAPTER_HEADINGS in book_generator_2.py).
+# A day title in any other style gets no page break and runs on from the day before.
+CHAPTER_STYLES = {"heading 1", "title"}
+
+def _find_run_on_days(src: Path, entries: list[dict]) -> list[str]:
+    """Days in the manuscript that won't start on their own page."""
+    from docx import Document
+    paras = Document(str(src)).paragraphs
+    return [e["heading"] for e in entries
+            if (paras[e["start_idx"]].style.name or "").lower().strip() not in CHAPTER_STYLES]
+
 def cmd_qc(job_dir: Path) -> dict:
     paras, src_kind = _load_paragraphs(job_dir)
     entries = _parse_entries(paras)
@@ -156,6 +167,10 @@ def cmd_qc(job_dir: Path) -> dict:
             if k < last_key:
                 order_errors.append(e["heading"])
             last_key = k
+
+    # --- Days that don't start on their own page ---
+    # Manuscript only: in an EPUB a run-on day already shows up under missing_days.
+    run_on = _find_run_on_days(job_dir / "source.docx", entries) if src_kind == "docx" else []
 
     # --- Junk + prayer duplicates per entry ---
     junk_hits: dict[str, list[str]] = {}
@@ -183,6 +198,7 @@ def cmd_qc(job_dir: Path) -> dict:
         "missing_days": {"count": len(missing), "examples": missing[:5], "all": missing},
         "duplicate_days": {"count": len(duplicate), "examples": duplicate[:5]},
         "out_of_order": {"count": len(order_errors), "examples": order_errors[:5]},
+        "run_on_days": {"count": len(run_on), "examples": run_on[:5], "all": run_on},
         "junk_categories": junk_report,
         "prayer_duplicates": {"count": len(prayer_dupes), "examples": prayer_dupes[:5]},
         "editable": (job_dir / "source.docx").is_file(),
