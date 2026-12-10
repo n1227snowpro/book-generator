@@ -384,8 +384,18 @@ def _para_info(para) -> dict:
     )
     bold   = bool(runs) and total_chars > 0 and (bold_chars / total_chars) > 0.5
     subheading = is_subheading(para) or bold or bool(text and _SUBHEAD_LABELS.match(text))
-    return {"text": text, "italic": italic, "bold": bold, "subheading": subheading,
+    info = {"text": text, "italic": italic, "bold": bold, "subheading": subheading,
             "attrib": _is_attrib(text)}
+    # Keep bold spans inside an otherwise plain paragraph (renderers fall back to
+    # the unformatted text when there is no markup).
+    if bold_chars and not (italic or subheading):
+        info["markup"] = "".join(
+            f"<b>{esc}</b>" if r.bold is True and esc.strip() else esc
+            for r in para.runs
+            for esc in [_clean_text(_normalise_run_text(r.text))
+                        .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")]
+        ).strip()
+    return info
 
 
 def _split_inline_star_block(text: str) -> list[dict] | None:
