@@ -205,6 +205,8 @@ $runner_code = '<?php' . "\n"
     . '$pid = ' . var_export($project_id, true) . ";\n"
     . '$dlb = ' . var_export($dl_base, true) . ";\n"
     . '$exp = ' . var_export($expires_at, true) . ";\n"
+    . '$qcc = ' . var_export(escapeshellarg(PYTHON_BIN) . ' ' . escapeshellarg(__DIR__ . '/mcp_tools.py')
+                             . ' qc ' . escapeshellarg($job_dir), true) . ";\n"
     . <<<'RUNNER'
 
 $out = []; $ec = 0;
@@ -230,6 +232,11 @@ if ($ec === 0 && ($pdf || $epub)) {
         'epub_filename' => $epub,
         'expires_at'    => $exp,
     ];
+    // Quality check every new book. Extra field only: "status" stays "done".
+    $qc = json_decode((string)shell_exec($qcc), true);
+    if (is_array($qc) && array_key_exists('ok', $qc)) {
+        $s['qc'] = ['ok' => $qc['ok'], 'problems' => $qc['problems'] ?? []];
+    }
 } else {
     $s = [
         'status' => 'failed',

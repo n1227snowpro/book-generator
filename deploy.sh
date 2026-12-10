@@ -120,7 +120,7 @@ mkdir -p "$INSTALL_DIR"
 TMP_CLONE=$(mktemp -d)
 git clone --quiet https://github.com/n1227snowpro/book-generator.git "$TMP_CLONE"
 
-for f in book_generator_2.py index.php webhook.php download.php decoration.png; do
+for f in book_generator_2.py manuscript_fixes.py index.php webhook.php download.php decoration.png; do
     cp "$TMP_CLONE/$f" "$INSTALL_DIR/$f" && echo "  + $f"
 done
 

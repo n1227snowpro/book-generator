@@ -40,6 +40,7 @@ from pathlib import Path
 
 from docx import Document as DocxDocument
 from docx.oxml.ns import qn as _qn
+from manuscript_fixes import tidy_manuscript
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT, TA_RIGHT
 from reportlab.lib.units import inch
@@ -2071,6 +2072,15 @@ def main():
 
     print(f"\nReading: {input_path}")
     doc      = load_docx(input_path)
+    fixes    = tidy_manuscript(doc)
+    for _f in fixes:
+        print(f"  i  Fixed: {_f}")
+    if fixes and args.save_source_to:
+        # Keep the stored manuscript in step with the book that was built
+        try:
+            doc.save(args.save_source_to)
+        except Exception as _e:
+            print(f"  !  Could not save the fixed source copy: {_e}")
     chapters = extract_chapters(doc)
     total_p  = sum(len(c["paragraphs"]) for c in chapters)
     print(f"  {len(chapters)} chapter(s), {total_p} paragraphs")

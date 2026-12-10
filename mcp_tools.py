@@ -15,6 +15,9 @@ from __future__ import annotations
 import json, os, re, shutil, subprocess, sys, time, zipfile
 from pathlib import Path
 
+from manuscript_fixes import (fix_doubled_quote, has_open_star_verse,
+                              is_chapter_style, tidy_manuscript)
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 GENERATOR = SCRIPT_DIR / "book_generator_2.py"
 
@@ -39,8 +42,8 @@ JUNK_PATTERNS = [
     (r'^\s*#\s+', "literal markdown heading"),
     (r'\*\*[^*]+\*\*', "literal markdown bold"),
     (r'```', "literal markdown fence"),
-    (r'\bundefined\b', "undefined/null leak"),
-    (r'\bnull\b', "undefined/null leak"),
+    # Only as a bare value: "roles are undefined" is ordinary English
+    (r'(?m)(?:^|["\':,{\[])[ \t]*(?:undefined|null)[ \t]*(?:$|["\',}\]])', "undefined/null leak"),
 ]
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -131,16 +134,12 @@ def _find_junk(text: str) -> list[str]:
             hits.append(label)
     return hits
 
-# Styles the generator treats as a chapter start (CHAPTER_HEADINGS in book_generator_2.py).
-# A day title in any other style gets no page break and runs on from the day before.
-CHAPTER_STYLES = {"heading 1", "title"}
-
 def _find_run_on_days(src: Path, entries: list[dict]) -> list[str]:
     """Days in the manuscript that won't start on their own page."""
     from docx import Document
     paras = Document(str(src)).paragraphs
     return [e["heading"] for e in entries
-            if (paras[e["start_idx"]].style.name or "").lower().strip() not in CHAPTER_STYLES]
+            if not is_chapter_style(paras[e["start_idx"]])]
 
 # A scripture reference: "Psalm 86:11", "1 John 4:7", or a translation tag like "(WEB)"
 VERSE_REF_RE = re.compile(r"\b[A-Z][a-z]+\s+\d{1,3}:\d{1,3}|\((?:WEB|KJV|ASV|NIV|ESV|NKJV|NLT)\)")
@@ -156,7 +155,26 @@ def _find_days_without_verse(entries: list[dict]) -> list[str]:
         opening = blocks[:2] if blocks[0].lstrip("* ")[:1] in ('"', "\u201c") else blocks[:1]
         if not VERSE_REF_RE.search("\n".join(opening)):
             without.append(e["heading"])
-    return without if len(without) * 2 < len(entries) else []
+    return _most(entries, without)
+
+def _most(entries: list[dict], flagged: list[str]) -> list[str]:
+    """Report days lacking something only when most days in the book have it."""
+    return flagged if len(flagged) * 2 < len(entries) else []
+
+def _find_days_without_bold(src: Path, entries: list[dict]) -> list[str]:
+    """Days whose manuscript has no bold key sentence (style only, not an error)."""
+    from docx import Document
+    paras = Document(str(src)).paragraphs
+    out = []
+    for e in entries:
+        bold = any(r.bold and len(r.text.strip()) > 25 or "**" in r.text
+                   for p in paras[e["start_idx"] + 1:e["end_idx"] + 1] for r in p.runs)
+        if not bold:
+            out.append(e["heading"])
+    return _most(entries, out)
+
+def _rep(days: list[str]) -> dict:
+    return {"count": len(days), "examples": days[:5], "all": days}
 
 def cmd_qc(job_dir: Path) -> dict:
     paras, src_kind = _load_paragraphs(job_dir)
@@ -191,6 +209,13 @@ def cmd_qc(job_dir: Path) -> dict:
     # --- Days with no Bible verse ---
     no_verse = _find_days_without_verse(entries)
 
+    # --- Days with no prayer, and verses that would not print properly ---
+    bodies = [(e["heading"], "\n".join(t for t, _ in e["paragraphs"])) for e in entries]
+    no_prayer = _most(entries, [h for h, b in bodies if "the prayer of the day" not in b.lower()])
+    broken_verse = [h for h, b in bodies if has_open_star_verse(b)]
+    doubled = [h for h, b in bodies if fix_doubled_quote(b) != b]
+    no_bold = _find_days_without_bold(job_dir / "source.docx", entries) if src_kind == "docx" else []
+
     # --- Junk + prayer duplicates per entry ---
     junk_hits: dict[str, list[str]] = {}
     prayer_dupes: list[str] = []
@@ -209,20 +234,56 @@ def cmd_qc(job_dir: Path) -> dict:
     for cat, days in junk_hits.items():
         junk_report[cat] = {"count": len(days), "examples": days[:5]}
 
-    return {
+    report = {
         "source": src_kind,
         "entries_total": len(entries),
         "days_expected": 366,
         "days_present": sum(1 for v in seen.values() if v >= 1),
-        "missing_days": {"count": len(missing), "examples": missing[:5], "all": missing},
+        "missing_days": _rep(missing),
         "duplicate_days": {"count": len(duplicate), "examples": duplicate[:5]},
         "out_of_order": {"count": len(order_errors), "examples": order_errors[:5]},
-        "run_on_days": {"count": len(run_on), "examples": run_on[:5], "all": run_on},
-        "missing_verse": {"count": len(no_verse), "examples": no_verse[:5], "all": no_verse},
+        "run_on_days": _rep(run_on),
+        "missing_verse": _rep(no_verse),
+        "missing_prayer": _rep(no_prayer),
+        "verse_runs_into_body": _rep(broken_verse),
+        "doubled_quotes": _rep(doubled),
         "junk_categories": junk_report,
         "prayer_duplicates": {"count": len(prayer_dupes), "examples": prayer_dupes[:5]},
+        "days_without_bold_sentence": _rep(no_bold),
         "editable": (job_dir / "source.docx").is_file(),
     }
+    return _verdict(report)
+
+def _verdict(report: dict) -> dict:
+    """Put the answer first: ok, what is wrong, and what to do about it."""
+    if report["entries_total"] < 100:
+        return {"ok": None, "problems": [], "next_steps": [
+            "Not a day-by-day book (no dated entries), so these checks do not apply. Check it by eye."],
+            **report}
+    names = {"missing_days": "missing days", "duplicate_days": "duplicate days",
+             "out_of_order": "days out of order", "run_on_days": "days sharing a page with the day before",
+             "missing_verse": "days with no Bible verse", "missing_prayer": "days with no prayer",
+             "verse_runs_into_body": "days where the verse runs into the text",
+             "doubled_quotes": "days with a doubled quotation mark",
+             "prayer_duplicates": "days with two prayers"}
+    problems = [f"{report[k]['count']} {label}" for k, label in names.items() if report[k]["count"]]
+    problems += [f"{v['count']} days with {cat}" for cat, v in report["junk_categories"].items()]
+    steps = []
+    if any(report[k]["count"] for k in ("run_on_days", "verse_runs_into_body", "doubled_quotes")):
+        steps.append("rebuild_job repairs run_on_days, verse_runs_into_body and doubled_quotes by itself.")
+    if report["missing_days"]["count"]:
+        steps.append("Write each missing day with insert_entry, using a verse the book does not already use.")
+    if report["missing_verse"]["count"] or report["missing_prayer"]["count"]:
+        steps.append("Read the day with get_entry, then use repair_entry action=replace to add the "
+                     "verse or prayer, keeping every other word the same.")
+    if report["junk_categories"] or report["prayer_duplicates"]["count"]:
+        steps.append("Look at the day with get_entry, then repair_entry.")
+    if report["duplicate_days"]["count"] or report["out_of_order"]["count"]:
+        steps.append("Compare the duplicated or misplaced days with get_entry before deleting or moving any.")
+    if problems:
+        steps.append("Finish with rebuild_job and run qc_job again until ok is true. "
+                     "Do not publish or call notify_app before that.")
+    return {"ok": not problems, "problems": problems, "next_steps": steps, **report}
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Tool: entry
@@ -621,6 +682,9 @@ def cmd_insert(job_dir: Path, payload: dict) -> dict:
     from docx import Document
     doc = Document(str(src))
     prev_heading_p   = doc.paragraphs[first]
+    if not is_chapter_style(prev_heading_p):
+        prev_heading_p = next((p for p in doc.paragraphs
+                               if is_chapter_style(p) and DAY_HEADING_RE.match(p.text)), prev_heading_p)
     prev_body_paras  = list(doc.paragraphs)[first + 1:last + 1]
     prev_body_p      = prev_body_paras[0] if prev_body_paras else prev_heading_p
     num_prev_body    = len(prev_body_paras)
@@ -688,6 +752,16 @@ def cmd_rebuild(job_dir: Path) -> dict:
     # Back up existing outputs
     ts = time.strftime("%Y%m%d-%H%M%S")
     backed = []
+
+    # Repair formatting slips in the manuscript itself (wording is untouched)
+    from docx import Document
+    doc = Document(str(src))
+    fixed = tidy_manuscript(doc)
+    if fixed:
+        bak = src.with_name(f"source.docx.bak-{ts}")
+        shutil.copy2(src, bak)
+        backed.append(bak.name)
+        doc.save(str(src))
     for f in list(out_dir.iterdir()):
         if f.is_file() and (f.suffix.lower() in (".pdf", ".epub")):
             bak = f.with_name(f.name + f".bak-{ts}")
@@ -721,8 +795,11 @@ def cmd_rebuild(job_dir: Path) -> dict:
         status = {}
     status.setdefault("status", "done")
     status["rebuilt_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    qc = cmd_qc(job_dir)
+    status["qc"] = {k: qc[k] for k in ("ok", "problems")}
     status_path.write_text(json.dumps(status, ensure_ascii=False, indent=2))
-    return {"ok": True, "backed_up": backed}
+    return {"ok": True, "auto_fixed": fixed, "backed_up": backed,
+            "qc": {k: qc[k] for k in ("ok", "problems", "next_steps")}}
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Dispatch

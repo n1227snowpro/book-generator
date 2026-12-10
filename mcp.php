@@ -208,6 +208,7 @@ function tool_get_job(array $args): array {
         'job_id'    => $job,
         'status'    => $s['status'] ?? 'unknown',
         'error'     => $s['error'] ?? null,
+        'qc'        => $s['qc'] ?? null,
         'created'   => $created ? gmdate('c', $created) : null,
         'title'     => $m['title'] ?? null,
         'page_count'=> $pages,
@@ -231,6 +232,7 @@ function tool_list_jobs(array $args): array {
         $row = [
             'job_id'  => $d,
             'status'  => $s['status'] ?? 'unknown',
+            'qc_ok'   => $s['qc']['ok'] ?? null,
             'title'   => $m['title'] ?? null,
             'created' => gmdate('c', (int)@filemtime($full)),
         ];
@@ -435,7 +437,7 @@ $TOOLS = [
       'limit' => ['type' => 'integer', 'default' => 20, 'minimum' => 1, 'maximum' => 50],
       'query' => ['type' => 'string'],
    ]]],
-  ['name' => 'qc_job', 'description' => 'Quality-check a book: missing/duplicate/out-of-order days, days that don\'t start on their own page (run_on_days), days with no Bible verse (missing_verse), JSON leaks, model chatter, duplicate prayer headings.',
+  ['name' => 'qc_job', 'description' => 'Quality-check a book. Run it on every book after generate_book finishes and after every edit. Read ok, problems and next_steps first: it finds missing, duplicate or out-of-order days, days that share a page with the day before, days with no verse or no prayer, verses that run into the text, doubled quotation marks, JSON leaks and model chatter. days_without_bold_sentence is a style note, not an error.',
    'inputSchema' => ['type' => 'object', 'properties' => ['job_id' => ['type' => 'string']], 'required' => ['job_id']]],
   ['name' => 'get_entry', 'description' => 'Fetch a single day\'s text (e.g. day = "January 26").',
    'inputSchema' => ['type' => 'object', 'properties' => [
@@ -456,7 +458,7 @@ $TOOLS = [
       'required' => ['after_day','heading','verse_text','verse_ref',
                      'paragraph1_before_bold','bold_sentence','paragraph1_after_bold',
                      'paragraph2','prayer']]],
-  ['name' => 'rebuild_job', 'description' => 'Rebuild PDF + EPUB from the (possibly edited) source.docx using the job\'s original settings. Keeps the same job_id and URLs.',
+  ['name' => 'rebuild_job', 'description' => 'Rebuild PDF + EPUB from the (possibly edited) source.docx using the job\'s original settings. First repairs days sharing a page, verses that run into the text and doubled quotation marks (listed in auto_fixed), and returns a fresh qc result. Keeps the same job_id and URLs.',
    'inputSchema' => ['type' => 'object', 'properties' => ['job_id' => ['type' => 'string']], 'required' => ['job_id']]],
   ['name' => 'import_source', 'description' => 'For an existing job that has no source.docx (older jobs), download the manuscript from manuscript_url, store it as the job\'s source.docx, and mark the job editable. Optional fields (author, bonus_type, include_toc, para_spacing) only matter when the job also has no job.json and must be reconstructed. Pass overwrite=true to replace an existing source.docx.',
    'inputSchema' => ['type' => 'object', 'properties' => [
@@ -562,7 +564,7 @@ foreach ($items as $r) {
                     'name'    => 'bookgen-mcp',
                     'version' => '0.1.0',
                 ],
-                'instructions' => "Book Generator MCP. Use generate_book to start a job, qc_job to inspect it, repair_entry/insert_entry to fix content, rebuild_job to re-render, notify_app to tell the app the files changed.",
+                'instructions' => "Book Generator MCP. Use generate_book to start a job. When it is done, always run qc_job and follow its next_steps (repair_entry/insert_entry to fix content, then rebuild_job) until ok is true; only then call notify_app or tell the user the book is ready.",
             ]);
             break;
 
