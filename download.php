@@ -4,6 +4,7 @@
 //
 //  GET /download.php?job=JOB_ID&type=pdf
 //  GET /download.php?job=JOB_ID&type=epub
+//  GET /download.php?job=JOB_ID&type=docx   (the manuscript, for webhook/MCP jobs)
 //
 //  Files expire after FILE_TTL_HOURS (configured in config.php).
 //  Each file can be downloaded multiple times within that window.
@@ -23,7 +24,7 @@ $job  = preg_replace('/[^\w\-]/', '', $_GET['job']  ?? '');
 $type = strtolower(trim($_GET['type'] ?? ''));
 
 if (empty($job))                          dl_error(400, 'Missing job parameter.');
-if (!in_array($type, ['pdf', 'epub']))    dl_error(400, 'type must be "pdf" or "epub".');
+if (!in_array($type, ['pdf', 'epub', 'docx'])) dl_error(400, 'type must be "pdf", "epub" or "docx".');
 
 // ── Locate job directory ──────────────────────────────────────────────────────
 $job_dir    = TMP_BASE . '/' . $job;
@@ -48,11 +49,23 @@ foreach (scandir($output_dir) as $file) {
     if ($type === 'epub' && str_ends_with($file, '.epub'))           { $target = $fp; break; }
 }
 
+if ($type === 'docx' && is_file($job_dir . '/source.docx')) $target = $job_dir . '/source.docx';
+
 if (!$target || !is_file($target))        dl_error(404, "No $type file found for this job.");
 
 // ── Stream the file ───────────────────────────────────────────────────────────
 $filename  = basename($target);
-$mime_type = $type === 'pdf' ? 'application/pdf' : 'application/epub+zip';
+if ($type === 'docx') {
+    // Name the manuscript after the book, like the PDF and EPUB
+    foreach (scandir($output_dir) as $file) {
+        if (str_ends_with($file, '.epub')) { $filename = substr($file, 0, -5) . '.docx'; break; }
+    }
+}
+$mime_type = [
+    'pdf'  => 'application/pdf',
+    'epub' => 'application/epub+zip',
+    'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+][$type];
 $file_size = filesize($target);
 
 header('Content-Type: '        . $mime_type);
