@@ -2,23 +2,25 @@
 // ── Auto-deploy endpoint ──────────────────────────────────────────────────────
 // Two ways to trigger:
 //   1. GitHub webhook (POST, X-Hub-Signature-256 header)
-//   2. Manual: GET /auto-deploy.php?token=bookgen_2026_deploy
+//   2. Manual: GET /auto-deploy.php?token=DEPLOY_TOKEN
 
-define('DEPLOY_TOKEN',  'bookgen_2026_deploy');
-define('DEPLOY_SECRET', 'bookgen_deploy_a6bd43519369e97b80a5e8ec');
+// Both keys live only in config.php on the server (never committed).
+require __DIR__ . '/config.php';
+$deploy_token  = defined('DEPLOY_TOKEN')  ? DEPLOY_TOKEN  : '';
+$deploy_secret = defined('DEPLOY_SECRET') ? DEPLOY_SECRET : '';
 define('WEB_DIR',       __DIR__);
 define('BRANCH',        'main');
 
 header('Content-Type: text/plain');
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
-$manual = ($_GET['token'] ?? '') === DEPLOY_TOKEN;
+$manual = $deploy_token !== '' && hash_equals($deploy_token, (string)($_GET['token'] ?? ''));
 
 if (!$manual) {
     $sig     = $_SERVER['HTTP_X_HUB_SIGNATURE_256'] ?? '';
     $payload = file_get_contents('php://input');
-    $expected = 'sha256=' . hash_hmac('sha256', $payload, DEPLOY_SECRET);
-    if (!hash_equals($expected, $sig)) {
+    $expected = 'sha256=' . hash_hmac('sha256', $payload, $deploy_secret);
+    if ($deploy_secret === '' || !hash_equals($expected, $sig)) {
         http_response_code(401);
         exit("Unauthorized\n");
     }

@@ -42,3 +42,8 @@ define('SERVER_BASE_URL',   '');
 // How long (in hours) to keep generated files before they expire.
 // 1440 = 60 days (2 months).
 define('FILE_TTL_HOURS',    1440);
+
+// Keys for auto-deploy.php. Leave empty to turn off that way of deploying.
+// Generate each with: openssl rand -hex 32
+define('DEPLOY_SECRET',     '');   // GitHub webhook secret
+define('DEPLOY_TOKEN',      '');   // manual: GET /auto-deploy.php?token=...
