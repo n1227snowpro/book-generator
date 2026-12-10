@@ -18,7 +18,7 @@ CHAPTER_STYLES = {"heading 1", "title"}
 OPEN_STAR_VERSE_RE = re.compile(
     r'^(\s*)\*(["“][^*\n]*["”\'’])([ \t]*[—–-][^*\n]*\([A-Z]{2,5}\)[ \t]*)$', re.M)
 # The quoted part of a verse line, up to the end or the dash before the reference
-_VERSE_QUOTE_RE = re.compile(r'^(\s*\*?)("[^\n]*?"")(?=\*?\s*(?:[—–-]|$))', re.M)
+_VERSE_QUOTE_RE = re.compile(r'^(\s*\*?)("[^\n]*?")(?=\*?\s*(?:[—–-]|$))', re.M)
 
 
 def is_chapter_style(para) -> bool:
@@ -30,10 +30,23 @@ def has_open_star_verse(text: str) -> bool:
 
 
 def fix_doubled_quote(text: str) -> str:
-    """'"...Jehovah.""' -> '"...Jehovah."' — only when the extra mark has no partner
-    (a quote inside a quote legitimately ends in two)."""
-    return _VERSE_QUOTE_RE.sub(
-        lambda m: m[1] + (m[2][:-1] if m[2].count('"') % 2 else m[2]), text or "")
+    """'"...Jehovah.""' -> '"...Jehovah."' and '""Can a woman...' -> '"Can a woman...'
+    — only when the extra mark has no partner (a quote inside a quote legitimately
+    opens or closes with two)."""
+    def one(m):
+        q = m[2]
+        # Two doubled marks in one verse: which one is extra is a judgement call
+        if q.count('"') % 2 == 0 or q.count('""') > 1:
+            return m[0]
+        if q.endswith('""'):
+            return m[1] + q[:-1]
+        return m[1] + q[1:] if q.startswith('""') else m[0]
+    return _VERSE_QUOTE_RE.sub(one, text or "")
+
+
+def has_unbalanced_quote(text: str) -> bool:
+    """A verse with a doubled mark that does not pair up, fixable or not."""
+    return any('""' in m[2] and m[2].count('"') % 2 for m in _VERSE_QUOTE_RE.finditer(text or ""))
 
 
 def tidy_manuscript(doc) -> list[str]:

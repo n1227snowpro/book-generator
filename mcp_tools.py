@@ -15,7 +15,7 @@ from __future__ import annotations
 import json, os, re, shutil, subprocess, sys, time, zipfile
 from pathlib import Path
 
-from manuscript_fixes import (fix_doubled_quote, has_open_star_verse,
+from manuscript_fixes import (has_open_star_verse, has_unbalanced_quote,
                               is_chapter_style, tidy_manuscript)
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -213,7 +213,7 @@ def cmd_qc(job_dir: Path) -> dict:
     bodies = [(e["heading"], "\n".join(t for t, _ in e["paragraphs"])) for e in entries]
     no_prayer = _most(entries, [h for h, b in bodies if "the prayer of the day" not in b.lower()])
     broken_verse = [h for h, b in bodies if has_open_star_verse(b)]
-    doubled = [h for h, b in bodies if fix_doubled_quote(b) != b]
+    doubled = [h for h, b in bodies if has_unbalanced_quote(b)]
     no_bold = _find_days_without_bold(job_dir / "source.docx", entries) if src_kind == "docx" else []
 
     # --- Junk + prayer duplicates per entry ---
@@ -270,7 +270,9 @@ def _verdict(report: dict) -> dict:
     problems += [f"{v['count']} days with {cat}" for cat, v in report["junk_categories"].items()]
     steps = []
     if any(report[k]["count"] for k in ("run_on_days", "verse_runs_into_body", "doubled_quotes")):
-        steps.append("rebuild_job repairs run_on_days, verse_runs_into_body and doubled_quotes by itself.")
+        steps.append("rebuild_job repairs run_on_days, verse_runs_into_body and doubled_quotes by itself. "
+                     "If doubled_quotes is still listed afterwards, the verse quotes someone speaking: "
+                     "check it with get_entry and correct it with repair_entry.")
     if report["missing_days"]["count"]:
         steps.append("Write each missing day with insert_entry, using a verse the book does not already use.")
     if report["missing_verse"]["count"] or report["missing_prayer"]["count"]:
